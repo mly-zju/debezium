@@ -52,8 +52,10 @@ import io.debezium.jdbc.JdbcConfiguration;
 import io.debezium.jdbc.JdbcConnection;
 import io.debezium.pipeline.spi.OffsetContext;
 import io.debezium.pipeline.spi.Partition;
+import io.debezium.relational.CaseSensitiveRelationalMetadataFactory;
 import io.debezium.relational.Column;
 import io.debezium.relational.ColumnEditor;
+import io.debezium.relational.RelationalMetadataFactory;
 import io.debezium.relational.Table;
 import io.debezium.relational.TableId;
 import io.debezium.snapshot.SnapshotterService;
@@ -733,11 +735,16 @@ public class SqlServerConnection extends JdbcConnection {
                 .filter(column -> changeTable.getCapturedColumns().contains(column))
                 .collect(Collectors.toList());
         Collections.sort(columns);
-        return Table.editor()
+        return metadataFactory().tableEditor()
                 .tableId(changeTable.getSourceTableId())
                 .addColumns(columns)
                 .setPrimaryKeyNames(pkColumnNames)
                 .create();
+    }
+
+    @Override
+    protected RelationalMetadataFactory metadataFactory() {
+        return CaseSensitiveRelationalMetadataFactory.INSTANCE;
     }
 
     public String getNameOfChangeTable(String captureName) {
