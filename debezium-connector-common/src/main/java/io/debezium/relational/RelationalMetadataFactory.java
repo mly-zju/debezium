@@ -43,6 +43,18 @@ public interface RelationalMetadataFactory {
     TableEditor tableEditor();
 
     /**
+     * Whether the tables built through this factory keep columns whose names differ only by case (for example
+     * {@code Id} and {@code id} on a case-sensitive database) as distinct columns. When {@code true}, the editors
+     * returned by {@link #tableEditor()} must key columns by their exact name, and the JDBC metadata reader does not
+     * warn about such columns. The default is {@code false}.
+     *
+     * @return {@code true} if column names are matched exactly
+     */
+    default boolean exactColumnNames() {
+        return false;
+    }
+
+    /**
      * The serializer that schema history storage uses to write table definitions as JSON and to rebuild
      * them on recovery. The default writes the base fields only and rebuilds tables through this factory's
      * editors; a connector whose columns or tables carry extra metadata returns a subclass that overrides
