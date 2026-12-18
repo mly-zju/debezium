@@ -67,10 +67,12 @@ public interface TableEditor {
     }
 
     /**
-     * Get the definition for the column in this table with the supplied name. The case of the supplied name does not matter.
+     * Get the definition for the column in this table with the supplied name. A column with exactly that name is
+     * returned first. Otherwise the case of the supplied name does not matter, as long as only one column matches it;
+     * a table can have several columns whose names differ only by case, and then such a name matches none of them.
      *
-     * @param name the case-insensitive name of the column
-     * @return the column definition, or null if there is no column with the given name
+     * @param name the name of the column
+     * @return the column definition, or null if no column, or more than one column ignoring case, has the given name
      */
     Column columnWithName(String name);
 

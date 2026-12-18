@@ -33,9 +33,11 @@ import io.debezium.connector.SourceInfoStructMaker;
 import io.debezium.document.Document;
 import io.debezium.function.Predicates;
 import io.debezium.jdbc.JdbcConfiguration;
+import io.debezium.relational.CaseSensitiveRelationalMetadataFactory;
 import io.debezium.relational.ColumnFilterMode;
 import io.debezium.relational.HistorizedRelationalDatabaseConnectorConfig;
 import io.debezium.relational.RelationalDatabaseConnectorConfig;
+import io.debezium.relational.RelationalMetadataFactory;
 import io.debezium.relational.TableId;
 import io.debezium.relational.Tables.TableFilter;
 import io.debezium.relational.history.HistoryRecordComparator;
@@ -717,6 +719,11 @@ public class SqlServerConnectorConfig extends HistorizedRelationalDatabaseConnec
                     t.schema().toLowerCase().equals("sys") ||
                     t.table().toLowerCase().equals("systranschemas"));
         }
+    }
+
+    @Override
+    public RelationalMetadataFactory getRelationalMetadataFactory() {
+        return CaseSensitiveRelationalMetadataFactory.INSTANCE;
     }
 
     @Override

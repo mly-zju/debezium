@@ -597,6 +597,12 @@ By configuring a property to run the function, you can safely use high-level per
 The {prodname} SQL Server connector does not support change capture for all SQL Server database object types.
 Indexed views, also known as materialized views, are not supported because SQL Server CDC requires the base object of a capture instance to be a table.
 
+In a database with a case-sensitive collation, a table can have columns whose names differ only by case, for example, `Id` and `id`.
+The connector captures such columns as separate fields, each with its own value.
+However, the properties that match columns by regular expression, such as `column.include.list`, `column.exclude.list`, and `message.key.columns`, ignore case, so a pattern that matches one of these columns also matches the other.
+A schema history that an earlier version of the connector recorded holds only one column of each such pair.
+The connector reads the table structure again, and then captures both columns, after you create a new capture instance for the table, as described in xref:online-schema-updates[Online schema updates], or after a restart with xref:sqlserver-property-snapshot-mode[`snapshot.mode`] set to `recovery`.
+
 
 // Type: concept
 // ModuleID: default-names-of-kafka-topics-that-receive-debezium-sql-server-change-event-records

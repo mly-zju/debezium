@@ -9,8 +9,6 @@ import java.sql.Types;
 import java.util.List;
 import java.util.Optional;
 
-import io.debezium.util.Interner;
-
 /**
  * The default {@link ColumnEditor}, which creates {@link ColumnImpl} instances.
  * <p>
@@ -252,7 +250,7 @@ public class ColumnEditorImpl implements ColumnEditor {
 
     @Override
     public Column create() {
-        return Interner.intern(new ColumnImpl(this));
+        return TableImpl.internKeepingName(new ColumnImpl(this));
     }
 
     @Override

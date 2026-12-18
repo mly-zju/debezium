@@ -1409,7 +1409,7 @@ public class JdbcConnection implements AutoCloseable {
                 Set<String> seenLowercaseNames = lowercaseColumnNamesByTable.computeIfAbsent(tableId, t -> new HashSet<>());
                 String lowercaseColumnName = columnName.toLowerCase();
 
-                if (!seenLowercaseNames.add(lowercaseColumnName)) {
+                if (!seenLowercaseNames.add(lowercaseColumnName) && !metadataFactory().exactColumnNames()) {
                     String message = String.format("Table '%s' has columns that differ only by case. " +
                             "Column name: '%s'. " +
                             "Debezium does not support case-sensitive duplicate column names as this causes data corruption. " +

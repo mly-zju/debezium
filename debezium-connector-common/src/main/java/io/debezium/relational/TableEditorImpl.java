@@ -10,10 +10,9 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
-
-import io.debezium.util.Interner;
 
 /**
  * The default {@link TableEditor}, which creates {@link TableImpl} instances.
@@ -34,7 +33,24 @@ public class TableEditorImpl implements TableEditor {
     private String comment;
     private LinkedHashMap<String, Attribute> attributes = new LinkedHashMap<>();
 
+    private final boolean exactColumnNames;
+
     protected TableEditorImpl() {
+        this(false);
+    }
+
+    /**
+     * @param exactColumnNames {@code true} if column names that differ only by case are distinct columns
+     */
+    protected TableEditorImpl(boolean exactColumnNames) {
+        this.exactColumnNames = exactColumnNames;
+    }
+
+    /**
+     * @return {@code true} if columns whose names differ only by case are kept as distinct columns
+     */
+    public boolean hasExactColumnNames() {
+        return exactColumnNames;
     }
 
     /**
@@ -68,11 +84,33 @@ public class TableEditorImpl implements TableEditor {
 
     @Override
     public Column columnWithName(String name) {
-        return sortedColumns.get(name.toLowerCase());
+        final Column exact = sortedColumns.get(key(name));
+        if (exact != null || !exactColumnNames) {
+            return exact;
+        }
+        // exact mode: fall back to a case-insensitive match only when it is unambiguous
+        Column found = null;
+        for (Column column : sortedColumns.values()) {
+            if (column.name().equalsIgnoreCase(name)) {
+                if (found != null) {
+                    return null;
+                }
+                found = column;
+            }
+        }
+        return found;
     }
 
     protected boolean hasColumnWithName(String name) {
         return columnWithName(name) != null;
+    }
+
+    private static String attributeKey(String name) {
+        return name.toLowerCase(Locale.ROOT);
+    }
+
+    private String key(String name) {
+        return exactColumnNames ? name : name.toLowerCase(Locale.ROOT);
     }
 
     @Override
@@ -98,9 +136,10 @@ public class TableEditorImpl implements TableEditor {
 
     protected void add(Column defn) {
         if (defn != null) {
-            Column existing = columnWithName(defn.name());
+            // in exact mode only an exact name replaces a column; the fallback must not merge a pair
+            Column existing = exactColumnNames ? sortedColumns.get(key(defn.name())) : columnWithName(defn.name());
             int position = existing != null ? existing.position() : sortedColumns.size() + 1;
-            sortedColumns.put(defn.name().toLowerCase(), defn.edit().position(position).create());
+            sortedColumns.put(key(defn.name()), defn.edit().position(position).create());
         }
         assert positionsAreValid();
     }
@@ -194,8 +233,9 @@ public class TableEditorImpl implements TableEditor {
 
     @Override
     public TableEditorImpl removeColumn(String columnName) {
-        Column existing = sortedColumns.remove(columnName.toLowerCase());
+        Column existing = columnWithName(columnName);
         if (existing != null) {
+            sortedColumns.remove(key(existing.name()));
             updatePositions();
             columnName = existing.name();
         }
@@ -221,21 +261,21 @@ public class TableEditorImpl implements TableEditor {
         Column afterColumn = afterColumnName == null ? null : columnWithName(afterColumnName);
         if (afterColumn != null && afterColumn.position() == sortedColumns.size()) {
             // Just append ...
-            sortedColumns.remove(columnName);
-            sortedColumns.put(columnName, columnToMove);
+            sortedColumns.remove(key(columnToMove.name()));
+            sortedColumns.put(key(columnToMove.name()), columnToMove);
         }
         else {
             LinkedHashMap<String, Column> newColumns = new LinkedHashMap<>();
-            sortedColumns.remove(columnName.toLowerCase());
+            sortedColumns.remove(key(columnToMove.name()));
             if (afterColumn == null) {
                 // Then the column to move comes first ...
-                newColumns.put(columnToMove.name().toLowerCase(), columnToMove);
+                newColumns.put(key(columnToMove.name()), columnToMove);
             }
             sortedColumns.forEach((key, defn) -> {
                 newColumns.put(key, defn);
                 if (defn == afterColumn) {
                     // We just added the column that came before, so add our column here ...
-                    newColumns.put(columnToMove.name().toLowerCase(), columnToMove);
+                    newColumns.put(key(columnToMove.name()), columnToMove);
                 }
             });
             sortedColumns = newColumns;
@@ -258,13 +298,14 @@ public class TableEditorImpl implements TableEditor {
             newPkNames.replaceAll(name -> existing.name().equals(name) ? newName : name);
         }
         // Add the new column, move it before the existing column, and remove the old column ...
-        if (!existingName.equalsIgnoreCase(newName)) {
+        // in exact mode a case-only rename changes the map key, so only an identical name is replaced in place
+        if (exactColumnNames ? !existing.name().equals(newName) : !existingName.equalsIgnoreCase(newName)) {
             addColumn(newColumn);
             reorderColumn(newColumn.name(), existing.name());
             removeColumn(existing.name());
         }
         else {
-            sortedColumns.replace(existingName.toLowerCase(), existing, newColumn);
+            sortedColumns.replace(key(existing.name()), existing, newColumn);
         }
         if (newPkNames != null) {
             setPrimaryKeyNames(newPkNames);
@@ -279,13 +320,13 @@ public class TableEditorImpl implements TableEditor {
 
     @Override
     public Attribute attributeWithName(String attributeName) {
-        return attributes.get(attributeName.toLowerCase());
+        return attributes.get(attributeKey(attributeName));
     }
 
     @Override
     public TableEditorImpl addAttribute(Attribute attribute) {
         if (attribute != null) {
-            attributes.put(attribute.name().toLowerCase(), attribute);
+            attributes.put(attributeKey(attribute.name()), attribute);
         }
         return this;
     }
@@ -301,7 +342,7 @@ public class TableEditorImpl implements TableEditor {
     @Override
     public TableEditorImpl removeAttribute(String attributeName) {
         if (attributeName != null) {
-            attributes.remove(attributeName.toLowerCase());
+            attributes.remove(attributeKey(attributeName));
         }
         return this;
     }
@@ -331,6 +372,6 @@ public class TableEditorImpl implements TableEditor {
     @Override
     public Table create() {
         checkCreatable();
-        return Interner.intern(new TableImpl(this));
+        return TableImpl.internKeepingNames(new TableImpl(this));
     }
 }

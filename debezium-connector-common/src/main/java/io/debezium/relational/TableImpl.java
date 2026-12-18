@@ -7,9 +7,9 @@ package io.debezium.relational;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
@@ -39,13 +39,16 @@ public class TableImpl implements Table {
     private final List<Column> columnDefs;
     private final List<String> pkColumnNames;
     private final Map<String, Column> columnsByName;
+    private final Map<String, Column> columnsByNameIgnoringCase;
+    private final boolean exactColumnNames;
     private final String defaultCharsetName;
     private final String comment;
     private final List<Attribute> attributes;
 
     @PackagePrivate
     TableImpl(Table table) {
-        this(table.id(), table.columns(), table.primaryKeyColumnNames(), table.defaultCharsetName(), table.comment(), table.attributes());
+        this(table.id(), table.columns(), table.primaryKeyColumnNames(), table.defaultCharsetName(), table.comment(), table.attributes(),
+                table instanceof TableImpl && ((TableImpl) table).exactColumnNames);
     }
 
     /**
@@ -56,26 +59,121 @@ public class TableImpl implements Table {
      */
     protected TableImpl(TableEditor editor) {
         this(editor.tableId(), columnsWithTableCharset(editor), editor.primaryKeyColumnNames(), editor.defaultCharsetName(),
-                editor.comment(), editor.attributes());
+                editor.comment(), editor.attributes(), editor instanceof TableEditorImpl && ((TableEditorImpl) editor).hasExactColumnNames());
     }
 
     protected TableImpl(TableId id, List<Column> sortedColumns, List<String> pkColumnNames, String defaultCharsetName, String comment,
                         List<Attribute> attributes) {
+        this(id, sortedColumns, pkColumnNames, defaultCharsetName, comment, attributes, false);
+    }
+
+    /**
+     * @param exactColumnNames {@code true} if columns whose names differ only by case are distinct columns, and
+     *            {@link #edit()} must return an editor with the same behavior
+     */
+    protected TableImpl(TableId id, List<Column> sortedColumns, List<String> pkColumnNames, String defaultCharsetName, String comment,
+                        List<Attribute> attributes, boolean exactColumnNames) {
+        this.exactColumnNames = exactColumnNames;
         this.id = Interner.intern(id);
-        this.columnDefs = Interner.intern(Collections.unmodifiableList(sortedColumns));
+        this.columnDefs = internKeepingNames(Collections.unmodifiableList(sortedColumns));
         this.pkColumnNames = pkColumnNames == null ? Collections.emptyList() : Interner.intern(Collections.unmodifiableList(pkColumnNames));
-        Map<String, Column> defsByName = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        Map<String, Column> defsByName = new HashMap<>();
+        // folded name -> column; a null value marks several columns whose names differ only by case
+        Map<String, Column> defsByNameIgnoringCase = new HashMap<>();
         for (Column def : this.columnDefs) {
-            final Column shadowed = defsByName.put(Interner.intern(def.name()), def);
-            if (shadowed != null) {
-                LOGGER.warn("Table '{}' defines columns '{}' and '{}' whose names differ only by case; lookups by column name will resolve to '{}'",
-                        this.id, shadowed.name(), def.name(), def.name());
+            defsByName.put(Interner.intern(def.name()), def);
+            final String folded = foldCase(def.name());
+            final boolean ambiguous = defsByNameIgnoringCase.containsKey(folded);
+            defsByNameIgnoringCase.put(folded, ambiguous ? null : def);
+            if (ambiguous && !exactColumnNames) {
+                LOGGER.warn("Table '{}' has columns whose names differ only by case ('{}'); a lookup by a name that matches none of them exactly finds no column",
+                        this.id, def.name());
             }
         }
-        this.columnsByName = Interner.intern(Collections.unmodifiableMap(defsByName));
+        this.columnsByName = internKeepingNames(Collections.unmodifiableMap(defsByName));
+        this.columnsByNameIgnoringCase = internKeepingNames(Collections.unmodifiableMap(defsByNameIgnoringCase));
         this.defaultCharsetName = Interner.intern(defaultCharsetName);
         this.comment = Interner.intern(comment);
         this.attributes = attributes == null ? null : Interner.intern(Collections.unmodifiableList(attributes));
+    }
+
+    /**
+     * Interns the column list, but never returns a pooled list whose column names differ in case from the given one.
+     * Column equality ignores the case of the name, so without this check a list holding {@code id} could be
+     * replaced by a pooled list holding {@code Id}.
+     */
+    private static List<Column> internKeepingNames(List<Column> columns) {
+        final List<Column> interned = Interner.intern(columns);
+        return interned == columns || sameColumnNames(interned, columns) ? interned : columns;
+    }
+
+    /**
+     * Folds the case of a name the way {@link String#CASE_INSENSITIVE_ORDER} compares it, character by character, so
+     * that two names fold to the same string exactly when that comparator finds them equal.
+     */
+    private static String foldCase(String name) {
+        final char[] chars = name.toCharArray();
+        for (int i = 0; i < chars.length; i++) {
+            chars[i] = Character.toLowerCase(Character.toUpperCase(chars[i]));
+        }
+        return new String(chars);
+    }
+
+    /**
+     * Interns a name-to-column map, but never returns a pooled map whose columns are named differently from the given
+     * one. Column equality ignores the case of the name, so without this check the case-insensitive lookup map of a table
+     * holding {@code id} could be replaced by the map of another table holding {@code Id}. A {@code null} value marks
+     * an ambiguous name and must stay {@code null}.
+     */
+    private static Map<String, Column> internKeepingNames(Map<String, Column> columnsByName) {
+        final Map<String, Column> interned = Interner.intern(columnsByName);
+        if (interned == columnsByName) {
+            return interned;
+        }
+        for (Map.Entry<String, Column> entry : columnsByName.entrySet()) {
+            final Column pooled = interned.get(entry.getKey());
+            final Column own = entry.getValue();
+            if (own == null ? pooled != null : pooled == null || !pooled.name().equals(own.name())) {
+                return columnsByName;
+            }
+        }
+        return interned;
+    }
+
+    /**
+     * Interns the table, but never returns a pooled table whose column names differ in case from the given one.
+     *
+     * @param table the table to intern; may not be null
+     * @return the pooled table, or the given table when the pooled one names its columns differently
+     * @param <T> the table type
+     */
+    static <T extends Table> T internKeepingNames(T table) {
+        final T interned = Interner.intern(table);
+        return interned == table || sameColumnNames(interned.columns(), table.columns()) ? interned : table;
+    }
+
+    /**
+     * Interns the column, but never returns a pooled column whose name differs in case from the given one.
+     *
+     * @param column the column to intern; may not be null
+     * @return the pooled column, or the given column when the pooled one has a differently cased name
+     * @param <T> the column type
+     */
+    static <T extends Column> T internKeepingName(T column) {
+        final T interned = Interner.intern(column);
+        return interned == column || interned.name().equals(column.name()) ? interned : column;
+    }
+
+    private static boolean sameColumnNames(List<Column> a, List<Column> b) {
+        if (a.size() != b.size()) {
+            return false;
+        }
+        for (int i = 0; i < a.size(); i++) {
+            if (!a.get(i).name().equals(b.get(i).name())) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static List<Column> columnsWithTableCharset(TableEditor editor) {
@@ -111,7 +209,12 @@ public class TableImpl implements Table {
 
     @Override
     public Column columnWithName(String name) {
-        return columnsByName.get(name);
+        final Column exact = columnsByName.get(name);
+        if (exact != null) {
+            return exact;
+        }
+        // case-insensitive fallback, only when it is unambiguous
+        return columnsByNameIgnoringCase.get(foldCase(name));
     }
 
     @Override
@@ -137,6 +240,13 @@ public class TableImpl implements Table {
         return attributes.stream().filter(a -> name.equalsIgnoreCase(a.name())).findFirst().orElse(null);
     }
 
+    /**
+     * @return {@code true} if this table keeps columns whose names differ only by case as distinct columns
+     */
+    public boolean hasExactColumnNames() {
+        return exactColumnNames;
+    }
+
     @Override
     public int hashCode() {
         return id.hashCode();
@@ -151,8 +261,13 @@ public class TableImpl implements Table {
         // and a subclass instance never stand in for each other
         if (obj != null && obj.getClass() == getClass()) {
             final Table that = (Table) obj;
+            final boolean exact = this.exactColumnNames;
             return this.id().equals(that.id())
                     && this.columns().equals(that.columns())
+                    && exact == ((TableImpl) that).exactColumnNames
+                    // column equality ignores the case of the name, so in exact mode a table whose columns differ
+                    // only in case (for example Val and val swapped) must not stand in for this one
+                    && (!exact || sameColumnNames(this.columns(), that.columns()))
                     && this.primaryKeyColumnNames().equals(that.primaryKeyColumnNames())
                     && Strings.equalsIgnoreCase(this.defaultCharsetName(), that.defaultCharsetName());
         }
@@ -199,7 +314,7 @@ public class TableImpl implements Table {
 
     @Override
     public TableEditor edit() {
-        return copyTo(new TableEditorImpl());
+        return copyTo(new TableEditorImpl(exactColumnNames));
     }
 
     /**
