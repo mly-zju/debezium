@@ -28,6 +28,7 @@ import io.debezium.connector.sqlserver.util.TestHelper;
 import io.debezium.data.Envelope;
 import io.debezium.doc.FixFor;
 import io.debezium.embedded.async.AbstractAsyncEngineConnectorTest;
+import io.debezium.relational.history.SchemaHistory;
 import io.debezium.util.Testing;
 
 /**
@@ -39,6 +40,8 @@ public class SqlServerCaseOnlyColumnNamesIT extends AbstractAsyncEngineConnector
 
     private static final String COLLATION = "Latin1_General_CS_AS";
     private static final String TOPIC = "server1.testDB1.dbo.pair";
+    private static final String SWAP_TOPIC = "server1.testDB1.dbo.swp";
+    private static final String PK_TOPIC = "server1.testDB1.dbo.pkpair";
 
     private SqlServerConnection connection;
     private SoftAssertions soft;
@@ -71,7 +74,7 @@ public class SqlServerCaseOnlyColumnNamesIT extends AbstractAsyncEngineConnector
     private Configuration.Builder config(SnapshotMode mode) {
         return TestHelper.defaultConfig()
                 .with(SqlServerConnectorConfig.SNAPSHOT_MODE, mode)
-                .with(SqlServerConnectorConfig.TABLE_INCLUDE_LIST, "dbo.pair,dbo.debezium_signal")
+                .with(SqlServerConnectorConfig.TABLE_INCLUDE_LIST, "dbo.pair,dbo.swp,dbo.pkpair,dbo.debezium_signal")
                 .with(SqlServerConnectorConfig.SIGNAL_DATA_COLLECTION, "testDB1.dbo.debezium_signal");
     }
 
@@ -139,12 +142,29 @@ public class SqlServerCaseOnlyColumnNamesIT extends AbstractAsyncEngineConnector
 
     /** Consumes {@code total} records of any topic, and returns those of the pair topic. */
     private List<SourceRecord> consume(int total) throws InterruptedException {
+        return consume(total, TOPIC);
+    }
+
+    /** Consumes {@code total} records of any topic, and returns those of the given topic. */
+    private List<SourceRecord> consume(int total, String topic) throws InterruptedException {
         final List<SourceRecord> result = new ArrayList<>();
-        final List<SourceRecord> records = consumeRecordsByTopic(total).recordsForTopic(TOPIC);
+        final List<SourceRecord> records = consumeRecordsByTopic(total).recordsForTopic(topic);
         if (records != null) {
             result.addAll(records);
         }
         return result;
+    }
+
+    private static Map<String, Object> row(Object... namesAndValues) {
+        final Map<String, Object> row = new LinkedHashMap<>();
+        for (int i = 0; i < namesAndValues.length; i += 2) {
+            row.put((String) namesAndValues[i], namesAndValues[i + 1]);
+        }
+        return row;
+    }
+
+    private Map<String, Object> after(SourceRecord record) {
+        return actual(((Struct) record.value()).getStruct(Envelope.FieldName.AFTER));
     }
 
     private SourceRecord single(int count, int index) throws InterruptedException {
@@ -167,7 +187,7 @@ public class SqlServerCaseOnlyColumnNamesIT extends AbstractAsyncEngineConnector
 
     @Test
     @FixFor("debezium/dbz#3333")
-    void initialSnapshot() throws Exception {
+    void shouldCaptureBothColumnsOfEachPairInInitialSnapshot() throws Exception {
         preload(2);
         start(SqlServerConnector.class, config(SnapshotMode.INITIAL).build());
         assertConnectorIsRunning();
@@ -183,7 +203,7 @@ public class SqlServerCaseOnlyColumnNamesIT extends AbstractAsyncEngineConnector
 
     @Test
     @FixFor("debezium/dbz#3333")
-    void streamingInsertUpdateDelete() throws Exception {
+    void shouldStreamBothColumnsOfEachPair() throws Exception {
         start(SqlServerConnector.class, config(SnapshotMode.NO_DATA).build());
         assertConnectorIsRunning();
         TestHelper.waitForStreamingStarted();
@@ -224,7 +244,7 @@ public class SqlServerCaseOnlyColumnNamesIT extends AbstractAsyncEngineConnector
 
     @Test
     @FixFor("debezium/dbz#3333")
-    void schemaChangeWhileStreaming() throws Exception {
+    void shouldCaptureNewPairMemberAfterSchemaChange() throws Exception {
         start(SqlServerConnector.class, config(SnapshotMode.NO_DATA).build());
         assertConnectorIsRunning();
         TestHelper.waitForStreamingStarted();
@@ -251,7 +271,7 @@ public class SqlServerCaseOnlyColumnNamesIT extends AbstractAsyncEngineConnector
 
     @Test
     @FixFor("debezium/dbz#3333")
-    void restartRecoversSchemaHistory() throws Exception {
+    void shouldKeepPairsAfterRestartFromSchemaHistory() throws Exception {
         preload(1);
         final Configuration config = config(SnapshotMode.INITIAL).build();
         start(SqlServerConnector.class, config);
@@ -273,7 +293,7 @@ public class SqlServerCaseOnlyColumnNamesIT extends AbstractAsyncEngineConnector
 
     @Test
     @FixFor("debezium/dbz#3333")
-    void incrementalSnapshot() throws Exception {
+    void shouldCaptureBothColumnsOfEachPairInIncrementalSnapshot() throws Exception {
         preload(3);
         start(SqlServerConnector.class, config(SnapshotMode.INITIAL).build());
         assertConnectorIsRunning();
@@ -293,6 +313,114 @@ public class SqlServerCaseOnlyColumnNamesIT extends AbstractAsyncEngineConnector
             assertKey(records.get(i), i + 1);
             assertAfter(records.get(i), i + 1, false, "r");
         }
+        soft.assertAll();
+    }
+
+    @Test
+    @FixFor("debezium/dbz#3333")
+    void shouldKeepPairValuesAfterOneMemberIsDroppedAndAddedAgain() throws Exception {
+        connection.execute("CREATE TABLE swp (pk int PRIMARY KEY, Val int NULL, val int NULL)");
+        TestHelper.enableTableCdc(connection, "swp");
+        start(SqlServerConnector.class, config(SnapshotMode.NO_DATA).build());
+        assertConnectorIsRunning();
+        TestHelper.waitForStreamingStarted();
+
+        connection.execute("INSERT INTO swp (pk, Val, val) VALUES (1, 11, 12)");
+        final List<SourceRecord> first = consume(1, SWAP_TOPIC);
+        soft.assertThat(first).hasSize(1);
+        if (!first.isEmpty()) {
+            soft.assertThat(after(first.get(0))).as(dump(first.get(0))).isEqualTo(row("pk", 1, "Val", 11, "val", 12));
+        }
+
+        // Val moves after val; both columns keep their type, so only the case of the names tells the two tables apart
+        connection.execute("ALTER TABLE swp DROP COLUMN Val", "ALTER TABLE swp ADD Val int NULL");
+        TestHelper.enableTableCdc(connection, "swp", "swp_v2");
+        TestHelper.waitForMaxLsnPastChangeTablesStartLsn(connection);
+
+        connection.execute("INSERT INTO swp (pk, Val, val) VALUES (2, 21, 22)");
+        final List<SourceRecord> second = consume(1, SWAP_TOPIC);
+        soft.assertThat(second).hasSize(1);
+        if (!second.isEmpty()) {
+            soft.assertThat(after(second.get(0))).as(dump(second.get(0))).isEqualTo(row("pk", 2, "val", 22, "Val", 21));
+        }
+        soft.assertAll();
+    }
+
+    @Test
+    @FixFor("debezium/dbz#3333")
+    void shouldUseNewNameAfterColumnIsReplacedByOneDifferingOnlyByCase() throws Exception {
+        start(SqlServerConnector.class, config(SnapshotMode.NO_DATA).build());
+        assertConnectorIsRunning();
+        TestHelper.waitForStreamingStarted();
+
+        connection.execute(insert(1));
+        assertAfter(single(1, 0), 1, false, "c");
+
+        connection.execute("ALTER TABLE pair DROP COLUMN Note", "ALTER TABLE pair ADD note varchar(10) NULL");
+        TestHelper.enableTableCdc(connection, "pair", "pair_v2");
+        TestHelper.waitForMaxLsnPastChangeTablesStartLsn(connection);
+
+        connection.execute("INSERT INTO pair (pair_id, Id, id, Code, code, note) VALUES (2, 201, 202, 'UP2', 'lo2', 'n2')");
+        final SourceRecord record = single(1, 0);
+        soft.assertThat(after(record)).as(dump(record)).isEqualTo(row("pair_id", 2, "Id", 201, "id", 202, "Code", "UP2", "code", "lo2", "note", "n2"));
+        soft.assertAll();
+    }
+
+    @Test
+    @FixFor("debezium/dbz#3333")
+    void shouldCapturePairInPrimaryKey() throws Exception {
+        connection.execute("CREATE TABLE pkpair (Id int NOT NULL, id int NOT NULL, v varchar(10) NULL, PRIMARY KEY (Id, id))");
+        TestHelper.enableTableCdc(connection, "pkpair");
+        // (1, 2) and (2, 1) differ only in which member of the pair holds which value
+        connection.execute("INSERT INTO pkpair VALUES (1, 2, 'a')", "INSERT INTO pkpair VALUES (2, 1, 'b')", "INSERT INTO pkpair VALUES (3, 3, 'c')");
+        TestHelper.waitForCdcRecord(connection, "pkpair", rs -> rs.getString("v").equals("c"));
+
+        start(SqlServerConnector.class, config(SnapshotMode.INITIAL).build());
+        assertConnectorIsRunning();
+        final List<SourceRecord> snapshot = consume(3, PK_TOPIC);
+        soft.assertThat(snapshot).as("snapshot records").hasSize(3);
+        assertPkPairRecords(snapshot);
+        TestHelper.waitForStreamingStarted();
+
+        connection.execute("INSERT INTO pkpair VALUES (4, 5, 'd')");
+        final List<SourceRecord> streamed = consume(1, PK_TOPIC);
+        soft.assertThat(streamed).hasSize(1);
+        if (!streamed.isEmpty()) {
+            soft.assertThat(actual((Struct) streamed.get(0).key())).as(dump(streamed.get(0))).isEqualTo(row("Id", 4, "id", 5));
+            soft.assertThat(after(streamed.get(0))).as(dump(streamed.get(0))).isEqualTo(row("Id", 4, "id", 5, "v", "d"));
+        }
+
+        // the incremental snapshot reads the table in chunks ordered by the primary key (Id, id)
+        connection.execute("INSERT INTO debezium_signal VALUES ('signal-pk', 'execute-snapshot', "
+                + "'{\"data-collections\": [\"testDB1.dbo.pkpair\"]}')");
+        final List<SourceRecord> incremental = consume(7, PK_TOPIC);
+        soft.assertThat(incremental).as("incremental snapshot records").hasSize(4);
+        assertPkPairRecords(incremental);
+        soft.assertAll();
+    }
+
+    private void assertPkPairRecords(List<SourceRecord> records) {
+        final Map<Object, Object> rows = new LinkedHashMap<>();
+        for (SourceRecord record : records) {
+            soft.assertThat(after(record)).as(dump(record)).containsKeys("Id", "id", "v");
+            soft.assertThat(actual((Struct) record.key())).as(dump(record))
+                    .isEqualTo(row("Id", after(record).get("Id"), "id", after(record).get("id")));
+            rows.put(after(record).get("v"), List.of(after(record).get("Id"), after(record).get("id")));
+        }
+        soft.assertThat(rows).as("rows by v").containsEntry("a", List.of(1, 2)).containsEntry("b", List.of(2, 1)).containsEntry("c", List.of(3, 3));
+    }
+
+    @Test
+    @FixFor("debezium/dbz#3333")
+    void shouldCaptureBothColumnsOfEachPairWithMemoryOptimization() throws Exception {
+        preload(1);
+        start(SqlServerConnector.class, config(SnapshotMode.INITIAL).with(SchemaHistory.MEMORY_OPTIMIZATION, "on").build());
+        assertConnectorIsRunning();
+        assertAfter(single(1, 0), 1, false, "r");
+        TestHelper.waitForStreamingStarted();
+
+        connection.execute(insert(2));
+        assertAfter(single(1, 0), 2, false, "c");
         soft.assertAll();
     }
 }
