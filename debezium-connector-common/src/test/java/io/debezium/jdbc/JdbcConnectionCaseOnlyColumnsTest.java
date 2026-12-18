@@ -29,7 +29,7 @@ import io.debezium.relational.RelationalMetadataFactory;
 import io.debezium.relational.TableId;
 
 /**
- * Tests the DBZ-9693 duplicate column name check in {@link JdbcConnection#getColumnsDetails} for a connector whose
+ * Tests the duplicate column name check (debezium/dbz#1147) in {@link JdbcConnection#getColumnsDetails} for a connector whose
  * metadata factory keeps column names exactly.
  */
 public class JdbcConnectionCaseOnlyColumnsTest {
@@ -67,7 +67,7 @@ public class JdbcConnectionCaseOnlyColumnsTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void exactModeReadsBothColumnsEvenWhenThrowingIsRequested() throws Exception {
+    public void shouldReadBothColumnsInExactModeEvenWhenThrowingIsRequested() throws Exception {
         final Map<TableId, List<Column>> columns = new TestConnection(CaseSensitiveRelationalMetadataFactory.INSTANCE).read(true);
         assertThat(columns.values().iterator().next().stream().map(Column::name).collect(Collectors.toList()))
                 .containsExactly("Id", "id", "Other");
@@ -75,7 +75,7 @@ public class JdbcConnectionCaseOnlyColumnsTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void defaultModeStillThrowsWhenThrowingIsRequested() {
+    public void shouldThrowInDefaultModeWhenThrowingIsRequested() {
         assertThatThrownBy(() -> new TestConnection(null).read(true))
                 .isInstanceOf(DebeziumException.class)
                 .hasMessageContaining("differ only by case");
@@ -83,7 +83,7 @@ public class JdbcConnectionCaseOnlyColumnsTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void defaultModeOnlyWarnsOtherwise() throws Exception {
+    public void shouldOnlyWarnInDefaultModeOtherwise() throws Exception {
         final Map<TableId, List<Column>> columns = new TestConnection(null).read(false);
         assertThat(columns.values().iterator().next()).hasSize(3);
     }

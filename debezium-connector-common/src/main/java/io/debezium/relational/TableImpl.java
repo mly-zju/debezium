@@ -9,7 +9,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -40,7 +39,7 @@ public class TableImpl implements Table {
     private final List<Column> columnDefs;
     private final List<String> pkColumnNames;
     private final Map<String, Column> columnsByName;
-    private final Map<String, Column> columnsByLowerCaseName;
+    private final Map<String, Column> columnsByNameIgnoringCase;
     private final boolean exactColumnNames;
     private final String defaultCharsetName;
     private final String comment;
@@ -79,20 +78,20 @@ public class TableImpl implements Table {
         this.columnDefs = internKeepingNames(Collections.unmodifiableList(sortedColumns));
         this.pkColumnNames = pkColumnNames == null ? Collections.emptyList() : Interner.intern(Collections.unmodifiableList(pkColumnNames));
         Map<String, Column> defsByName = new HashMap<>();
-        // lower-cased name -> column; null value marks several columns whose names differ only by case
-        Map<String, Column> defsByLowerCaseName = new HashMap<>();
+        // folded name -> column; a null value marks several columns whose names differ only by case
+        Map<String, Column> defsByNameIgnoringCase = new HashMap<>();
         for (Column def : this.columnDefs) {
             defsByName.put(Interner.intern(def.name()), def);
-            final String lowerCaseName = def.name().toLowerCase(Locale.ROOT);
-            final boolean ambiguous = defsByLowerCaseName.containsKey(lowerCaseName);
-            final Column shadowed = defsByLowerCaseName.put(lowerCaseName, ambiguous ? null : def);
+            final String folded = foldCase(def.name());
+            final boolean ambiguous = defsByNameIgnoringCase.containsKey(folded);
+            defsByNameIgnoringCase.put(folded, ambiguous ? null : def);
             if (ambiguous && !exactColumnNames) {
-                LOGGER.warn("Table '{}' defines columns '{}' and '{}' whose names differ only by case; lookups by column name will resolve to '{}'",
-                        this.id, shadowed == null ? "?" : shadowed.name(), def.name(), def.name());
+                LOGGER.warn("Table '{}' has columns whose names differ only by case ('{}'); a lookup by a name that matches none of them exactly finds no column",
+                        this.id, def.name());
             }
         }
         this.columnsByName = internKeepingNames(Collections.unmodifiableMap(defsByName));
-        this.columnsByLowerCaseName = internKeepingNames(Collections.unmodifiableMap(defsByLowerCaseName));
+        this.columnsByNameIgnoringCase = internKeepingNames(Collections.unmodifiableMap(defsByNameIgnoringCase));
         this.defaultCharsetName = Interner.intern(defaultCharsetName);
         this.comment = Interner.intern(comment);
         this.attributes = attributes == null ? null : Interner.intern(Collections.unmodifiableList(attributes));
@@ -109,8 +108,20 @@ public class TableImpl implements Table {
     }
 
     /**
+     * Folds the case of a name the way {@link String#CASE_INSENSITIVE_ORDER} compares it, character by character, so
+     * that two names fold to the same string exactly when that comparator finds them equal.
+     */
+    private static String foldCase(String name) {
+        final char[] chars = name.toCharArray();
+        for (int i = 0; i < chars.length; i++) {
+            chars[i] = Character.toLowerCase(Character.toUpperCase(chars[i]));
+        }
+        return new String(chars);
+    }
+
+    /**
      * Interns a name-to-column map, but never returns a pooled map whose columns are named differently from the given
-     * one. Column equality ignores the case of the name, so without this check the lower-cased lookup map of a table
+     * one. Column equality ignores the case of the name, so without this check the case-insensitive lookup map of a table
      * holding {@code id} could be replaced by the map of another table holding {@code Id}. A {@code null} value marks
      * an ambiguous name and must stay {@code null}.
      */
@@ -203,7 +214,7 @@ public class TableImpl implements Table {
             return exact;
         }
         // case-insensitive fallback, only when it is unambiguous
-        return columnsByLowerCaseName.get(name.toLowerCase(Locale.ROOT));
+        return columnsByNameIgnoringCase.get(foldCase(name));
     }
 
     @Override
@@ -250,9 +261,13 @@ public class TableImpl implements Table {
         // and a subclass instance never stand in for each other
         if (obj != null && obj.getClass() == getClass()) {
             final Table that = (Table) obj;
+            final boolean exact = this.exactColumnNames;
             return this.id().equals(that.id())
                     && this.columns().equals(that.columns())
-                    && this.exactColumnNames == ((TableImpl) that).exactColumnNames
+                    && exact == ((TableImpl) that).exactColumnNames
+                    // column equality ignores the case of the name, so in exact mode a table whose columns differ
+                    // only in case (for example Val and val swapped) must not stand in for this one
+                    && (!exact || sameColumnNames(this.columns(), that.columns()))
                     && this.primaryKeyColumnNames().equals(that.primaryKeyColumnNames())
                     && Strings.equalsIgnoreCase(this.defaultCharsetName(), that.defaultCharsetName());
         }

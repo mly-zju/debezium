@@ -61,7 +61,7 @@ public class CaseSensitiveColumnNamesTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void exactModeKeepsBothColumnsOfAPairInOrderWithValidPositions() {
+    public void shouldKeepBothColumnsOfAPairInOrderInExactMode() {
         final Table table = pairEditor().create();
         assertThat(names(table)).containsExactly("pair_id", "Id", "id", "Code", "code");
         assertThat(positions(table)).containsExactly(1, 2, 3, 4, 5);
@@ -69,7 +69,7 @@ public class CaseSensitiveColumnNamesTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void exactModeLooksUpExactNameFirst() {
+    public void shouldLookUpExactNameFirstInExactMode() {
         final TableEditor editor = pairEditor();
         assertThat(editor.columnWithName("Id").name()).isEqualTo("Id");
         assertThat(editor.columnWithName("id").name()).isEqualTo("id");
@@ -82,7 +82,7 @@ public class CaseSensitiveColumnNamesTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void exactModeFallsBackToUniqueCaseInsensitiveMatch() {
+    public void shouldFallBackToUniqueCaseInsensitiveMatchInExactMode() {
         final TableEditor editor = pairEditor();
         assertThat(editor.columnWithName("PAIR_ID").name()).isEqualTo("pair_id");
         assertThat(editor.create().columnWithName("PAIR_ID").name()).isEqualTo("pair_id");
@@ -90,7 +90,7 @@ public class CaseSensitiveColumnNamesTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void exactModeAmbiguousFallbackGivesNull() {
+    public void shouldReturnNullForAmbiguousNameInExactMode() {
         final TableEditor editor = pairEditor();
         assertThat(editor.columnWithName("ID")).isNull();
         assertThat(editor.columnWithName("CODE")).isNull();
@@ -101,7 +101,7 @@ public class CaseSensitiveColumnNamesTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void exactModeAddReplacesOnlyOnExactMatch() {
+    public void shouldReplaceOnlyOnExactNameWhenAddingInExactMode() {
         final TableEditor editor = pairEditor();
         editor.addColumn(Column.editor().name("Id").type("BIGINT").jdbcType(Types.BIGINT).position(99).create());
         assertThat(names(editor)).containsExactly("pair_id", "Id", "id", "Code", "code");
@@ -117,7 +117,7 @@ public class CaseSensitiveColumnNamesTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void exactModeRemovesTheNamedColumnOnly() {
+    public void shouldRemoveOnlyTheNamedColumnInExactMode() {
         final TableEditor editor = pairEditor();
         editor.removeColumn("id");
         assertThat(names(editor)).containsExactly("pair_id", "Id", "Code", "code");
@@ -129,7 +129,7 @@ public class CaseSensitiveColumnNamesTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void exactModeRemoveWithAmbiguousNameDoesNothing() {
+    public void shouldNotRemoveAnythingForAmbiguousNameInExactMode() {
         final TableEditor editor = pairEditor();
         editor.removeColumn("ID");
         assertThat(names(editor)).containsExactly("pair_id", "Id", "id", "Code", "code");
@@ -137,7 +137,7 @@ public class CaseSensitiveColumnNamesTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void exactModeRemoveKeepsPrimaryKeyOfSiblingColumn() {
+    public void shouldKeepPrimaryKeyOfOtherPairMemberOnRemoveInExactMode() {
         final TableEditor editor = exactEditor();
         editor.addColumns(column("Id", 1), column("id", 2));
         editor.setPrimaryKeyNames("Id");
@@ -148,7 +148,7 @@ public class CaseSensitiveColumnNamesTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void exactModeReordersByDifferentCaseThanStored() {
+    public void shouldReorderByNameInDifferentCaseInExactMode() {
         final TableEditor editor = pairEditor();
         // "PAIR_ID" is the unique fallback of the stored "pair_id"; move it after the last column (append path)
         editor.reorderColumn("PAIR_ID", "code");
@@ -165,7 +165,7 @@ public class CaseSensitiveColumnNamesTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void exactModeRenamesOnlyTheAddressedColumn() {
+    public void shouldRenameOnlyTheNamedColumnInExactMode() {
         final TableEditor editor = pairEditor();
         editor.renameColumn("id", "other");
         assertThat(names(editor)).containsExactly("pair_id", "Id", "other", "Code", "code");
@@ -179,7 +179,7 @@ public class CaseSensitiveColumnNamesTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void exactModeRenameCarriesPrimaryKey() {
+    public void shouldCarryPrimaryKeyOnRenameInExactMode() {
         final TableEditor editor = exactEditor();
         editor.addColumns(column("Id", 1), column("id", 2));
         editor.setPrimaryKeyNames("id");
@@ -191,7 +191,7 @@ public class CaseSensitiveColumnNamesTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void exactModeRenameToSameNameIsInPlace() {
+    public void shouldRenameInPlaceToSameNameInExactMode() {
         final TableEditor editor = pairEditor();
         editor.renameColumn("Id", "Id");
         assertThat(names(editor)).containsExactly("pair_id", "Id", "id", "Code", "code");
@@ -199,7 +199,7 @@ public class CaseSensitiveColumnNamesTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void exactModeRenameWithAmbiguousNameFails() {
+    public void shouldFailRenameForAmbiguousNameInExactMode() {
         final TableEditor editor = pairEditor();
         assertThatThrownBy(() -> editor.renameColumn("ID", "x")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> editor.reorderColumn("CODE", null)).isInstanceOf(IllegalArgumentException.class);
@@ -207,7 +207,7 @@ public class CaseSensitiveColumnNamesTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void exactModeSurvivesEditRoundTrip() {
+    public void shouldKeepExactModeThroughEdit() {
         final Table table = pairEditor().create();
         assertThat(((TableImpl) table).hasExactColumnNames()).isTrue();
         final TableEditor edited = table.edit();
@@ -223,7 +223,7 @@ public class CaseSensitiveColumnNamesTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void exactModeSurvivesJsonSerializerRoundTrip() {
+    public void shouldKeepPairThroughJsonSerializerWithExactFactory() {
         final CaseSensitiveRelationalMetadataFactory factory = CaseSensitiveRelationalMetadataFactory.INSTANCE;
         final JsonTableChangeSerializer serializer = new JsonTableChangeSerializer(factory);
         final Table table = pairEditor().create();
@@ -240,7 +240,7 @@ public class CaseSensitiveColumnNamesTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void defaultSerializerRoundTripStillMergesThePair() {
+    public void shouldMergePairThroughJsonSerializerWithDefaultFactory() {
         // documents the contrast: only the exact-name factory keeps the pair on recovery
         final JsonTableChangeSerializer serializer = new JsonTableChangeSerializer(DefaultRelationalMetadataFactory.INSTANCE);
         final Document document = serializer.toDocument(pairEditor().create());
@@ -250,7 +250,7 @@ public class CaseSensitiveColumnNamesTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void exactFactoryReportsExactColumnNames() {
+    public void shouldReportExactColumnNamesOnlyForCaseSensitiveFactory() {
         assertThat(CaseSensitiveRelationalMetadataFactory.INSTANCE.exactColumnNames()).isTrue();
         assertThat(DefaultRelationalMetadataFactory.INSTANCE.exactColumnNames()).isFalse();
     }
@@ -259,7 +259,7 @@ public class CaseSensitiveColumnNamesTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void defaultModeMergesColumnsDifferingOnlyByCase() {
+    public void shouldMergeColumnsDifferingOnlyByCaseInDefaultMode() {
         final TableEditor editor = defaultEditor();
         editor.addColumns(column("Id", 1), column("id", 2));
         assertThat(names(editor)).containsExactly("id");
@@ -269,7 +269,7 @@ public class CaseSensitiveColumnNamesTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void defaultModeLookupIsCaseInsensitive() {
+    public void shouldLookUpCaseInsensitivelyInDefaultMode() {
         final TableEditor editor = defaultEditor();
         editor.addColumns(column("Alpha", 1), column("beta", 2));
         assertThat(editor.columnWithName("ALPHA").name()).isEqualTo("Alpha");
@@ -283,7 +283,7 @@ public class CaseSensitiveColumnNamesTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void defaultModeRenameAndReorderUnchanged() {
+    public void shouldRenameAndReorderAsBeforeInDefaultMode() {
         final TableEditor editor = defaultEditor();
         editor.addColumns(column("A", 1), column("B", 2), column("C", 3));
         editor.renameColumn("b", "B2");
@@ -297,7 +297,7 @@ public class CaseSensitiveColumnNamesTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void tableBuiltDirectlyWithPairResolvesByExactNameThenUniqueFallback() {
+    public void shouldResolveExactNameThenUniqueMatchOnTableBuiltDirectly() {
         // a table built without an exact-mode editor but holding a pair (for example by a custom subclass or
         // serializer) must still resolve exact names exactly
         final Table table = new TableImpl(ID, List.of(column("Id", 1), column("id", 2), column("Other", 3)), List.of(), null, null, List.of());
@@ -309,7 +309,7 @@ public class CaseSensitiveColumnNamesTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void interningDoesNotReplaceAColumnByOneWhoseNameDiffersOnlyByCase() {
+    public void shouldNotInternColumnAsOneWithDifferentlyCasedName() {
         io.debezium.util.Interner.activate(io.debezium.util.Interner.Mode.SHARED);
         try {
             final Column first = Column.editor().name("Id").type("INT").jdbcType(Types.INTEGER).position(2).create();
@@ -325,7 +325,7 @@ public class CaseSensitiveColumnNamesTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void interningDoesNotReplaceATableByOneWhoseColumnNamesDifferOnlyByCase() {
+    public void shouldNotInternTableAsOneWithDifferentlyCasedColumnNames() {
         io.debezium.util.Interner.activate(io.debezium.util.Interner.Mode.SHARED);
         try {
             final Tables tables = new Tables();
@@ -348,7 +348,7 @@ public class CaseSensitiveColumnNamesTest {
 
     @Test
     @FixFor("debezium/dbz#3333")
-    public void interningDoesNotShareCaseInsensitiveLookupsBetweenTablesWhoseColumnNamesDifferOnlyByCase() {
+    public void shouldNotShareCaseInsensitiveLookupBetweenTablesWhenInterning() {
         io.debezium.util.Interner.activate(io.debezium.util.Interner.Mode.SHARED);
         try {
             // two different tables whose only difference is the case of a column name
@@ -361,5 +361,40 @@ public class CaseSensitiveColumnNamesTest {
             io.debezium.util.Interner.clear();
             io.debezium.util.Interner.activate(io.debezium.util.Interner.Mode.OFF);
         }
+    }
+
+    @Test
+    @FixFor("debezium/dbz#3333")
+    public void shouldNotTreatTablesWithSwappedPairAsEqualInExactMode() {
+        // Val and val swap places, for example after the first is dropped and added again; the columns have the same
+        // type and positions, and column equality ignores the case of the name
+        final Table before = exactEditor().addColumns(column("pk", 1), column("Val", 2), column("val", 3)).create();
+        final Table after = exactEditor().addColumns(column("pk", 1), column("val", 2), column("Val", 3)).create();
+        assertThat(after).isNotEqualTo(before);
+
+        final Tables tables = new Tables(false, CaseSensitiveRelationalMetadataFactory.INSTANCE);
+        tables.overwriteTable(ID, before.columns(), List.of("pk"), null, List.of());
+        tables.drainChanges();
+        tables.overwriteTable(ID, after.columns(), List.of("pk"), null, List.of());
+        assertThat(tables.drainChanges()).containsExactly(ID);
+        assertThat(names(tables.forTable(ID))).containsExactly("pk", "val", "Val");
+    }
+
+    @Test
+    @FixFor("debezium/dbz#3333")
+    public void shouldTreatCaseOnlyRenameAsChangeInExactMode() {
+        final Table before = exactEditor().addColumns(column("pk", 1), column("Note", 2)).create();
+        final Table after = before.edit().renameColumn("Note", "note").create();
+        assertThat(names(after)).containsExactly("pk", "note");
+        assertThat(after).isNotEqualTo(before);
+    }
+
+    @Test
+    @FixFor("debezium/dbz#3333")
+    public void shouldLookUpNonAsciiNamesIgnoringCaseAsBefore() {
+        // the case-insensitive fallback folds names as String.CASE_INSENSITIVE_ORDER does, like the lookup it replaces
+        final Table table = Table.editor().tableId(ID).addColumns(column("\u039F\u0394\u039F\u03A3", 1), column("\u0130D", 2)).create();
+        assertThat(table.columnWithName("\u03BF\u03B4\u03BF\u03C3").name()).isEqualTo("\u039F\u0394\u039F\u03A3");
+        assertThat(table.columnWithName("id").name()).isEqualTo("\u0130D");
     }
 }
